@@ -24,7 +24,7 @@ and guarantee that two users never get the same one.
 - Bloom filter: 20 billion entries at 1% false positives = about 24 GB,
   split across several nodes
 
-  ## 4. High-Level Architecture
+## 4. High-Level Architecture
 
 ```mermaid
 flowchart TD
@@ -41,3 +41,28 @@ flowchart TD
 ### Deleted accounts
 A deleted username stays reserved for 90 days to prevent impersonation.
 After that, anyone can claim it.
+
+## 5. Data Model and Sharding
+
+```sql
+CREATE TABLE usernames (
+    username    TEXT PRIMARY KEY,  -- lowercased by the API
+    account_id  UUID NOT NULL,
+    status      TEXT NOT NULL CHECK (status IN ('PENDING','ACTIVE','DELETED')),
+    updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+-- The emails table has the same structure.
+```
+
+- Shard key: hash(username) for usernames, hash(email) for emails.
+- The same name always goes to the same shard, so the
+  PRIMARY KEY guarantees global uniqueness.
+- 1,024 logical shards on 16 primary servers, each with 2 replicas.
+- Adding servers means moving logical shards, without changing the hash.
+- Signup writes and confirmation checks go to the primary,
+  because replicas can lag.
+
+### Why Sharded PostgreSQL
+Simple and strict uniqueness. The trade-off is that we must
+manage routing, resharding and failover ourselves. DynamoDB would
+reduce that work but ties the design to AWS.
