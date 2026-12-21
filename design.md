@@ -81,3 +81,9 @@ that are not present. These are hints; signup makes the final check.
 | Redis is down | Check the database directly and rate limit checks to protect it |
 | Bloom filter misses a name | The database constraint still rejects the duplicate |
 | Database primary fails | Promote a synchronous replica; that shard's signups pause briefly |
+
+## 8. Prototype Results
+- Race test: 100 concurrent clients, same username:
+  1 x 201 Created, 99 x 409 Conflict.
+- Limitation: single PostgreSQL instance, so sharding and the
+  PENDING flow are not tested.
