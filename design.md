@@ -123,3 +123,57 @@ Limitations:
 - Production would also need: rate limits on /check (stops
   username enumeration), email verification, and idempotency keys
   so a retried signup does not create two accounts.
+
+## 10. Trade-offs and Alternatives
+
+### Bloom filter false positive rate (1% vs 10%)
+A Bloom filter never gives a false "not present", but it can give a false
+"maybe present". A higher false positive rate means a smaller filter but
+more database lookups.
+
+| | 1% | 10% |
+|---|---|---|
+| Memory for 20 billion entries (approx.) | about 24 GB | about 12 GB |
+| Free names sent to the database | about 1 in 100 | about 1 in 10 |
+
+Decision: 1%. The extra memory is small compared with the 4 TB lookup
+data, and it keeps most /check requests off the database.
+
+### Database: sharded PostgreSQL vs DynamoDB
+Chosen: sharded PostgreSQL. A PRIMARY KEY gives simple, strict
+uniqueness. The cost is that we manage routing, resharding and failover.
+DynamoDB would reduce that work but ties the design to AWS.
+
+### Bloom filter vs checking the database every time
+Checking only the database is simpler and always correct, but at peak
+(about 12,000 checks/s) it adds read load and latency. The filter
+answers most "available" cases from memory. It is an optimization only:
+the database still decides at signup.
+
+### Deleted usernames
+A 90-day cooldown prevents impersonation, but names stay unavailable
+longer. A standard Bloom filter cannot remove entries, so deleted names
+stay "maybe present" and the database decides. 
+
+## 11. Limitations and Future Work
+
+### Not tested in the prototype
+- Sharding: the prototype uses one PostgreSQL instance. Cross-shard
+  signup (username and email on different shards) and the PENDING
+  reservation flow are designed but not built.
+- Scale: tested with about 100 concurrent requests, not 10 billion rows.
+- Rate limiting on /check and email verification.
+
+### Known weaknesses
+- During a Redis outage, /check took about 240 ms (target 50 ms) because
+  of the connect timeout.
+- Missed Bloom filter writes are kept in one server's memory and are
+  lost if it restarts.
+- The filter cannot delete names, so it fills with old entries over time.
+
+### Future work
+- Circuit breaker: skip Redis for about 30 s after repeated failures.
+- Feed the Bloom filter from the database change log (for example CDC).
+- Rebuild the filter periodically from the database.
+- Load test with a realistic data size and measure p99 latency.
+- Rate limit /check to stop username enumeration.
