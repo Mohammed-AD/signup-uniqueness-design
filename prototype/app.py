@@ -7,9 +7,13 @@ import psycopg
 import redis
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
+from redis.backoff import NoBackoff
+from redis.retry import Retry
 
 DSN = "host=127.0.0.1 port=5432 dbname=signup user=postgres password=devpassword"
-r = redis.Redis(host="127.0.0.1", port=6379, socket_timeout=0.2, socket_connect_timeout=0.2)
+r = redis.Redis(host="127.0.0.1", port=6379, socket_timeout=0.2,
+                socket_connect_timeout=0.2, retry=Retry(NoBackoff(), 0))
+missed = set()  # values that could not be added to the filter
 TABLES = {"username": "usernames", "email": "emails"}
 
 
@@ -17,14 +21,17 @@ def add_to_filter(field, value):
     try:
         r.execute_command("BF.ADD", f"bf:{field}", value)
     except redis.RedisError:
-        pass  # the database constraint still protects uniqueness
+        missed.add((field, value))  # retry later
 
 
 def maybe_taken(field, value):
     try:
+        for item in list(missed):  # catch up before trusting the filter
+            r.execute_command("BF.ADD", f"bf:{item[0]}", item[1])
+            missed.discard(item)
         return bool(r.execute_command("BF.EXISTS", f"bf:{field}", value))
     except redis.RedisError:
-        return True  # Redis is down, so ask the database
+        return True  # ask the database
 
 
 def in_database(field, value):
@@ -57,7 +64,8 @@ class Signup(BaseModel):
 
 def suggest(name):
     options = {f"{name[:25]}_{random.randint(1, 9999)}" for _ in range(10)}
-    return [o for o in options if not maybe_taken("username", o)][:3]
+    return [o for o in options
+        if not (maybe_taken("username", o) and in_database("username", o))][:3]
 
 
 @app.get("/check")

@@ -87,3 +87,25 @@ that are not present. These are hints; signup makes the final check.
   1 x 201 Created, 99 x 409 Conflict.
 - Limitation: single PostgreSQL instance, so sharding and the
   PENDING flow are not tested.
+
+### Findings from the Redis outage test
+Before the fix: /check took 5.1 s, suggestions were empty, and a name
+created during the outage showed as available afterwards.
+
+Changes: disabled Redis client retries, verified suggestions in the
+database, and replayed missed filter writes after Redis returned.
+
+After the fix (single run on a laptop, Redis stopped):
+- /check: about 240 ms (target 50 ms is not met during an outage;
+  the remaining delay is the 0.2 s Redis connect timeout)
+- Suggestions: 3 returned
+- Signup: works; a name created during the outage showed as taken
+  after Redis restarted
+
+Limitations:
+- Missed writes are held in one server's memory and are lost if that
+  server restarts. Production should feed the filter from the database
+  change log.
+- A circuit breaker (skip Redis for ~30 s after repeated failures)
+  would remove the timeout delay. Not implemented.
+- Rate limiting of /check during an outage is not implemented.
