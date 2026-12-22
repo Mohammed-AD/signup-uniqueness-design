@@ -109,3 +109,17 @@ Limitations:
 - A circuit breaker (skip Redis for ~30 s after repeated failures)
   would remove the timeout delay. Not implemented.
 - Rate limiting of /check during an outage is not implemented.
+
+## 9. API Design
+
+| Endpoint | Purpose | Responses |
+|---|---|---|
+| GET /check?field=username\|email&value=... | Availability hint | 200 `{available, suggestions?}` |
+| POST /signup `{username, email}` | Create account | 201 `{account_id}`, 409 name taken |
+
+- Names are trimmed and lowercased before any check.
+- /check is a hint only. Another user can take the name before
+  signup, so /signup always has the final say through the database.
+- Production would also need: rate limits on /check (stops
+  username enumeration), email verification, and idempotency keys
+  so a retried signup does not create two accounts.
