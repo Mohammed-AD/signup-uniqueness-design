@@ -1,14 +1,13 @@
 import random
 import uuid
 from contextlib import asynccontextmanager
-from typing import Literal
-
 import psycopg
 import redis
 from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel, Field
 from redis.backoff import NoBackoff
 from redis.retry import Retry
+from typing import Annotated, Literal
+from pydantic import BaseModel, StringConstraints
 
 DSN = "host=127.0.0.1 port=5432 dbname=signup user=postgres password=devpassword"
 r = redis.Redis(host="127.0.0.1", port=6379, socket_timeout=0.2,
@@ -46,7 +45,7 @@ async def lifespan(app):
     for field, table in TABLES.items():
         try:
             r.execute_command("BF.RESERVE", f"bf:{field}", 0.01, 1_000_000)
-        except redis.ResponseError:
+        except redis.RedisError:
             pass  # filter already exists
         with psycopg.connect(DSN) as conn:
             for (value,) in conn.execute(f"SELECT {field} FROM {table}"):
@@ -58,8 +57,10 @@ app = FastAPI(lifespan=lifespan)
 
 
 class Signup(BaseModel):
-    username: str = Field(min_length=3, max_length=30)
-    email: str = Field(min_length=3, max_length=254)
+    username: Annotated[str, StringConstraints(
+        strip_whitespace=True, to_lower=True, min_length=3, max_length=30)]
+    email: Annotated[str, StringConstraints(
+        strip_whitespace=True, to_lower=True, min_length=3, max_length=254)]
 
 
 def suggest(name):
